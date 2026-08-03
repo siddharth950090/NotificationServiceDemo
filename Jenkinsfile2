@@ -1,23 +1,44 @@
 pipeline {
     agent any
 
+    environment {
+        IMAGE_NAME = "notification-service"
+        IMAGE_TAG  = "${BUILD_NUMBER}"
+    }
+
     stages {
 
-        stage('Verify Repository') {
+        stage('Build Notification Image') {
             steps {
                 sh '''
-                    echo "===== Repository Checkout Successful ====="
+                    echo "===== Building Notification Service ====="
 
-                    echo "Current directory:"
-                    pwd
-
-                    echo "Repository files:"
-                    ls -la
-
-                    echo "Docker:"
-                    docker --version
+                    docker build \
+                        -t ${IMAGE_NAME}:${IMAGE_TAG} \
+                        -t ${IMAGE_NAME}:latest \
+                        .
                 '''
             }
+        }
+
+        stage('Verify Image') {
+            steps {
+                sh '''
+                    echo "===== Notification Service Images ====="
+
+                    docker images ${IMAGE_NAME}
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Notification Service image built successfully."
+        }
+
+        failure {
+            echo "Notification Service image build failed."
         }
     }
 }
