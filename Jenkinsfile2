@@ -1,0 +1,23 @@
+pipeline {
+    agent any
+
+    stages {
+
+        stage('Verify Repository') {
+            steps {
+                sh '''
+                    echo "===== Repository Checkout Successful ====="
+
+                    echo "Current directory:"
+                    pwd
+
+                    echo "Repository files:"
+                    ls -la
+
+                    echo "Docker:"
+                    docker --version
+                '''
+            }
+        }
+    }
+}
