@@ -149,42 +149,56 @@ pipeline {
         }
 
 
-       stage('Verify Deployment') {
-    steps {
-        sh '''
-            echo "===== Running Containers ====="
+               stage('Verify Deployment') {
+            steps {
+                sh '''
+                    echo "===== Running Containers ====="
 
-            sleep 5
+                    sleep 5
 
-            if ! docker ps \
-                --format '{{.Names}}' \
-                | grep -q "^${RABBITMQ_NAME}$"; then
+                    if ! docker ps \
+                        --format '{{.Names}}' \
+                        | grep -q "^${RABBITMQ_NAME}$"; then
 
-                echo "RabbitMQ container is not running."
-                docker logs ${RABBITMQ_NAME}
-                exit 1
-            fi
+                        echo "RabbitMQ container is not running."
+                        docker logs ${RABBITMQ_NAME}
+                        exit 1
+                    fi
+
+                    if ! docker ps \
+                        --format '{{.Names}}' \
+                        | grep -q "^${APP_NAME}$"; then
+
+                        echo "Notification Service is not running."
+                        docker logs ${APP_NAME}
+                        exit 1
+                    fi
+
+                    echo "RabbitMQ is running."
+                    echo "Notification Service is running."
+
+                    echo "===== Notification Logs ====="
+
+                    docker logs --tail 30 ${APP_NAME}
+                '''
+            }
+        }
+
+    } 
 
 
-            if ! docker ps \
-                --format '{{.Names}}' \
-                | grep -q "^${APP_NAME}$"; then
+    post {
 
-                echo "Notification Service is not running."
-                docker logs ${APP_NAME}
-                exit 1
-            fi
+        success {
+            echo "Notification Service deployed locally successfully."
+        }
 
-
-            echo "RabbitMQ is running."
-            echo "Notification Service is running."
-
-            echo "===== Notification Logs ====="
-
-            docker logs --tail 30 ${APP_NAME}
-        '''
+        failure {
+            echo "Notification Service local deployment failed."
+        }
     }
-}
+
+} // closes pipeline
 
 
     post {
