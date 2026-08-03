@@ -2,8 +2,24 @@ pipeline {
     agent any
 
     environment {
-        IMAGE_NAME = "notification-service"
-        IMAGE_TAG  = "${BUILD_NUMBER}"
+        // Notification Service
+        IMAGE_NAME     = "notification-service"
+        IMAGE_TAG      = "${BUILD_NUMBER}"
+        APP_NAME       = "notification-service-dev"
+
+        // Docker
+        NETWORK        = "dev-net"
+
+        // RabbitMQ
+        RABBITMQ_NAME  = "rabbitmq-dev"
+        RABBITMQ_IMAGE = "rabbitmq:4-management"
+        RABBITMQ_HOST  = "rabbitmq-dev"
+        RABBITMQ_PORT  = "5672"
+        RABBITMQ_QUEUE = "notification.email.queue"
+
+        // Email
+        EMAIL_HOST = "smtp.gmail.com"
+        EMAIL_PORT = "587"
     }
 
     stages {
@@ -21,24 +37,136 @@ pipeline {
             }
         }
 
-        stage('Verify Image') {
+
+        stage('Create Docker Network') {
             steps {
                 sh '''
-                    echo "===== Notification Service Images ====="
+                    echo "===== Creating Docker Network ====="
 
-                    docker images ${IMAGE_NAME}
+                    docker network inspect ${NETWORK} >/dev/null 2>&1 \
+                        || docker network create ${NETWORK}
+                '''
+            }
+        }
+
+
+        stage('Start RabbitMQ') {
+            steps {
+
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'rabbitmq-dev-creds',
+                        usernameVariable: 'RABBIT_USER',
+                        passwordVariable: 'RABBIT_PASS'
+                    )
+                ]) {
+
+                    sh '''
+                        echo "===== Checking RabbitMQ ====="
+
+                        if docker ps \
+                            --format '{{.Names}}' \
+                            | grep -q "^${RABBITMQ_NAME}$"; then
+
+                            echo "RabbitMQ is already running."
+
+                        else
+
+                            echo "Starting RabbitMQ..."
+
+                            docker rm -f ${RABBITMQ_NAME} 2>/dev/null || true
+
+                            docker run -d \
+                                --name ${RABBITMQ_NAME} \
+                                --network ${NETWORK} \
+                                --restart unless-stopped \
+                                -p 5672:5672 \
+                                -p 15672:15672 \
+                                -e RABBITMQ_DEFAULT_USER="$RABBIT_USER" \
+                                -e RABBITMQ_DEFAULT_PASS="$RABBIT_PASS" \
+                                ${RABBITMQ_IMAGE}
+                        fi
+                    '''
+                }
+            }
+        }
+
+
+        stage('Deploy Notification Service') {
+            steps {
+
+                withCredentials([
+
+                    usernamePassword(
+                        credentialsId: 'rabbitmq-dev-creds',
+                        usernameVariable: 'RABBIT_USER',
+                        passwordVariable: 'RABBIT_PASS'
+                    ),
+
+                    usernamePassword(
+                        credentialsId: 'smtp-creds',
+                        usernameVariable: 'EMAIL_USER',
+                        passwordVariable: 'EMAIL_PASS'
+                    )
+
+                ]) {
+
+                    sh '''
+                        echo "===== Deploying Notification Service ====="
+
+                        docker stop ${APP_NAME} 2>/dev/null || true
+                        docker rm ${APP_NAME} 2>/dev/null || true
+
+                        docker run -d \
+                            --name ${APP_NAME} \
+                            --network ${NETWORK} \
+                            --restart unless-stopped \
+                            -e RabbitMQ__Host="${RABBITMQ_HOST}" \
+                            -e RabbitMQ__Port="${RABBITMQ_PORT}" \
+                            -e RabbitMQ__Username="$RABBIT_USER" \
+                            -e RabbitMQ__Password="$RABBIT_PASS" \
+                            -e RabbitMQ__Queue="${RABBITMQ_QUEUE}" \
+                            -e Email__Host="${EMAIL_HOST}" \
+                            -e Email__Port="${EMAIL_PORT}" \
+                            -e Email__Username="$EMAIL_USER" \
+                            -e Email__Password="$EMAIL_PASS" \
+                            -e Email__From="$EMAIL_USER" \
+                            ${IMAGE_NAME}:${IMAGE_TAG}
+                    '''
+                }
+            }
+        }
+
+
+        stage('Verify Deployment') {
+            steps {
+                sh '''
+                    echo "===== Running Containers ====="
+
+                    docker ps \
+                        --filter "name=${RABBITMQ_NAME}" \
+                        --filter "name=${APP_NAME}"
+
+                    echo ""
+                    echo "===== Notification Service Logs ====="
+
+                    sleep 5
+
+                    docker logs --tail 30 ${APP_NAME}
                 '''
             }
         }
     }
 
+
     post {
+
         success {
-            echo "Notification Service image built successfully."
+            echo "Notification Service deployed locally successfully."
         }
 
         failure {
-            echo "Notification Service image build failed."
+            echo "Notification Service local deployment failed."
         }
     }
 }
