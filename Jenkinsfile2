@@ -51,45 +51,56 @@ pipeline {
 
 
         stage('Start RabbitMQ') {
-            steps {
+    steps {
 
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: 'rabbitmq-dev-creds',
-                        usernameVariable: 'RABBIT_USER',
-                        passwordVariable: 'RABBIT_PASS'
-                    )
-                ]) {
+        withCredentials([
+            usernamePassword(
+                credentialsId: 'rabbitmq-dev-creds',
+                usernameVariable: 'RABBIT_USER',
+                passwordVariable: 'RABBIT_PASS'
+            )
+        ]) {
 
-                    sh '''
-                        echo "===== Checking RabbitMQ ====="
+            sh '''
+                echo "===== Checking RabbitMQ Container ====="
 
-                        if docker ps \
-                            --format '{{.Names}}' \
-                            | grep -q "^${RABBITMQ_NAME}$"; then
+                if docker ps \
+                    --format '{{.Names}}' \
+                    | grep -q "^${RABBITMQ_NAME}$"; then
 
-                            echo "RabbitMQ is already running."
+                    echo "RabbitMQ container already running."
 
-                        else
+                else
 
-                            echo "Starting RabbitMQ..."
+                    echo "Starting RabbitMQ..."
 
-                            docker rm -f ${RABBITMQ_NAME} 2>/dev/null || true
+                    docker rm -f ${RABBITMQ_NAME} 2>/dev/null || true
 
-                            docker run -d \
-                                --name ${RABBITMQ_NAME} \
-                                --network ${NETWORK} \
-                                --restart unless-stopped \
-                                -p 5672:5672 \
-                                -p 15672:15672 \
-                                -e RABBITMQ_DEFAULT_USER="$RABBIT_USER" \
-                                -e RABBITMQ_DEFAULT_PASS="$RABBIT_PASS" \
-                                ${RABBITMQ_IMAGE}
-                        fi
-                    '''
-                }
-            }
+                    docker run -d \
+                        --name ${RABBITMQ_NAME} \
+                        --network ${NETWORK} \
+                        --restart unless-stopped \
+                        -p 5672:5672 \
+                        -p 15672:15672 \
+                        -e RABBITMQ_DEFAULT_USER="$RABBIT_USER" \
+                        -e RABBITMQ_DEFAULT_PASS="$RABBIT_PASS" \
+                        ${RABBITMQ_IMAGE}
+                fi
+
+                echo "===== Waiting for RabbitMQ ====="
+
+                until docker exec ${RABBITMQ_NAME} \
+                    rabbitmq-diagnostics -q ping
+                do
+                    echo "RabbitMQ is not ready yet..."
+                    sleep 3
+                done
+
+                echo "RabbitMQ is ready."
+            '''
         }
+    }
+}
 
 
         stage('Deploy Notification Service') {
@@ -138,25 +149,42 @@ pipeline {
         }
 
 
-        stage('Verify Deployment') {
-            steps {
-                sh '''
-                    echo "===== Running Containers ====="
+       stage('Verify Deployment') {
+    steps {
+        sh '''
+            echo "===== Running Containers ====="
 
-                    docker ps \
-                        --filter "name=${RABBITMQ_NAME}" \
-                        --filter "name=${APP_NAME}"
+            sleep 5
 
-                    echo ""
-                    echo "===== Notification Service Logs ====="
+            if ! docker ps \
+                --format '{{.Names}}' \
+                | grep -q "^${RABBITMQ_NAME}$"; then
 
-                    sleep 5
+                echo "RabbitMQ container is not running."
+                docker logs ${RABBITMQ_NAME}
+                exit 1
+            fi
 
-                    docker logs --tail 30 ${APP_NAME}
-                '''
-            }
-        }
+
+            if ! docker ps \
+                --format '{{.Names}}' \
+                | grep -q "^${APP_NAME}$"; then
+
+                echo "Notification Service is not running."
+                docker logs ${APP_NAME}
+                exit 1
+            fi
+
+
+            echo "RabbitMQ is running."
+            echo "Notification Service is running."
+
+            echo "===== Notification Logs ====="
+
+            docker logs --tail 30 ${APP_NAME}
+        '''
     }
+}
 
 
     post {
